@@ -549,7 +549,8 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .cov{width:76px;height:76px;border-radius:14px;background-size:cover;background-position:center;background-color:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.4);flex-shrink:0;box-shadow:0 4px 14px rgba(0,0,0,.35);position:relative;border:none;padding:0;cursor:pointer;transition:transform .14s ease}
 .cov:active{transform:scale(.95)}
 .cov-q{position:absolute;right:4px;bottom:4px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.18)}
-.tmeta{flex:1;min-width:0}
+.tmeta{flex:1;min-width:0;cursor:pointer;border-radius:10px;padding:4px 2px;transition:opacity .14s ease}
+.tmeta:active{opacity:.72}
 .ttitle{font-size:15px;font-weight:700;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tart{font-size:12px;line-height:16px;color:rgba(255,255,255,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .right-ctl{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
@@ -620,16 +621,22 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .eq i:nth-child(1){height:5px}.eq i:nth-child(2){height:11px;animation-delay:.2s}.eq i:nth-child(3){height:7px;animation-delay:.4s}
 @keyframes eq{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
 @keyframes pu{0%,100%{opacity:1}50%{opacity:.45}}
-/* Queue Modal */
-.qmodal{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center;z-index:9998;opacity:0;pointer-events:none;transition:opacity .2s ease}
-.qmodal.open{opacity:1;pointer-events:auto}
-.qsheet{width:100%;max-width:520px;max-height:76vh;background:rgba(20,23,30,.96);border:1px solid rgba(255,255,255,.12);border-radius:22px 22px 0 0;padding:14px 14px 20px;box-sizing:border-box;display:flex;flex-direction:column;transform:translateY(24px);transition:transform .24s cubic-bezier(.2,.8,.2,1)}
-.qmodal.open .qsheet{transform:translateY(0)}
-.qhead{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:8px}
-.qtitle{font-size:15px;font-weight:700}
-.qclose{width:30px;height:30px;border-radius:50%;border:none;background:rgba(255,255,255,.1);color:#fff;font-size:18px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
-.qlist{overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px}
-.qitem{display:flex;align-items:center;gap:10px;padding:6px;border-radius:10px;background:rgba(255,255,255,.05)}
+/* Active Speakers Chip Strip */
+.act-strip{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin-bottom:8px;touch-action:pan-x pan-y;padding-bottom:2px}.act-strip::-webkit-scrollbar{display:none}
+.act-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:rgba(255,255,255,.78);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;flex-shrink:0;transition:background .16s ease,border-color .16s ease,color .16s ease}
+.act-chip.on{background:rgba(29,185,84,.24);border-color:#1DB954;color:#fff}
+.act-chip .song-snip{opacity:.65;max-width:90px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Below-hero overlay container for Queue */
+.below-wrap{position:relative;border-radius:16px}
+.below-body{transition:filter .2s ease,opacity .2s ease}
+.below-wrap.q-open .below-body{filter:blur(5px);opacity:.26;pointer-events:none;user-select:none}
+.qpanel{position:absolute;inset:0;z-index:10;background:rgba(16,19,26,.9);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:12px;box-sizing:border-box;display:none;flex-direction:column;box-shadow:0 10px 28px rgba(0,0,0,.45)}
+.below-wrap.q-open .qpanel{display:flex}
+.qhead{display:flex;align-items:center;justify-content:space-between;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1);margin-bottom:8px;flex-shrink:0}
+.qtitle{font-size:14px;font-weight:700}
+.qclose{width:28px;height:28px;border-radius:50%;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:18px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.qlist{overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
+.qitem{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.06);flex-shrink:0}
 .qidx{width:18px;text-align:center;font-size:11px;font-weight:700;color:rgba(255,255,255,.5);flex-shrink:0;font-variant-numeric:tabular-nums}
 .qth{width:38px;height:38px;border-radius:8px;background-size:cover;background-position:center;background-color:#242b38;flex-shrink:0}
 .qmeta{flex:1;min-width:0}
@@ -639,14 +646,22 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(16px);background:rgba(20,24,30,.95);border:1px solid rgba(29,185,84,.55);color:#fff;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;z-index:9999;white-space:nowrap}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 </style><ha-card>
-<div id="hero"></div><div id="vols"></div><div id="move"></div><div class="div"></div>
-<div class="top">
-  <button class="sbtn" id="sbtn" type="button"><span class="dot" id="sdot"></span><span class="slbl"><span class="ssub">Play on: </span><span id="snam">Living Room</span></span><span class="chev">${this._svg("chev")}</span></button>
-  <div class="sw"><input class="si" id="q" type="text" placeholder="Search Spotify..." autocomplete="off" /><button class="clr" id="clr" type="button">&times;</button></div>
+<div id="hero"></div>
+<div class="below-wrap" id="below-wrap">
+  <div class="below-body">
+    <div id="vols"></div><div id="move"></div><div class="div"></div>
+    <div class="top">
+      <button class="sbtn" id="sbtn" type="button"><span class="dot" id="sdot"></span><span class="slbl"><span class="ssub">Play on: </span><span id="snam">Living Room</span></span><span class="chev">${this._svg("chev")}</span></button>
+      <div class="sw"><input class="si" id="q" type="text" placeholder="Search Spotify..." autocomplete="off" /><button class="clr" id="clr" type="button">&times;</button></div>
+    </div>
+    <div class="dw" id="dw"><div class="di"><div class="db"><div class="sg" id="sg"></div><div class="qn" id="qn" style="display:none"></div></div></div></div>
+    <div class="tabs" id="tabs"></div><div id="cnt"></div>
+  </div>
+  <div class="qpanel" id="qpanel">
+    <div class="qhead"><span class="qtitle" id="qtitle">Up Next</span><button type="button" class="qclose" id="qclose" aria-label="Close">&times;</button></div>
+    <div class="qlist" id="qlist"></div>
+  </div>
 </div>
-<div class="dw" id="dw"><div class="di"><div class="db"><div class="sg" id="sg"></div><div class="qn" id="qn" style="display:none"></div></div></div></div>
-<div class="tabs" id="tabs"></div><div id="cnt"></div>
-<div class="qmodal" id="qmodal"><div class="qsheet"><div class="qhead"><span class="qtitle" id="qtitle">Up Next</span><button type="button" class="qclose" id="qclose" aria-label="Close">&times;</button></div><div class="qlist" id="qlist"></div></div></div>
 <div class="toast"></div>
 </ha-card>`;
     const r = this.shadowRoot;
@@ -670,16 +685,31 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       this._renderList();
     });
     r.getElementById("qclose").addEventListener("click", () => this._closeQueue());
-    r.getElementById("qmodal").addEventListener("click", (e) => {
-      if (e.target.id === "qmodal") this._closeQueue();
-    });
+  }
+
+  _dedupActiveSpeakers() {
+    const active = (this._config.speakers || []).filter((s) =>
+      this._isActiveState(this._s(s.entity))
+    );
+    const memberSet = new Set();
+    for (const s of active) {
+      const o = this._o(s.entity);
+      const gm = o && o.attributes && Array.isArray(o.attributes.group_members)
+        ? o.attributes.group_members
+        : [];
+      for (const m of gm) {
+        if (m && m !== s.entity) memberSet.add(m);
+      }
+    }
+    const filtered = active.filter((s) => !memberSet.has(s.entity));
+    return filtered.length ? filtered : active;
   }
 
   _renderQueue() {
     const r = this.shadowRoot;
-    const modal = r.getElementById("qmodal");
-    if (!modal) return;
-    modal.classList.toggle("open", this._queueOpen);
+    const wrap = r.getElementById("below-wrap");
+    if (!wrap) return;
+    wrap.classList.toggle("q-open", this._queueOpen);
     if (!this._queueOpen) return;
     r.getElementById("qtitle").textContent = "Up Next \u00b7 " + this._queueTitle;
     const list = r.getElementById("qlist");
@@ -747,12 +777,30 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     const waveD = this._squigglyPath(320, 9, 3.2, 16);
     const clipW = ((pct / 100) * 320).toFixed(2);
 
+    const dedupActive = this._dedupActiveSpeakers();
+    const stripHtml =
+      dedupActive.length >= 2
+        ? '<div class="act-strip">' +
+          dedupActive
+            .map((s) => {
+              const so = this._o(s.entity);
+              const sSt = so ? so.state : "";
+              const sSong = (so && so.attributes && so.attributes.media_title) || "";
+              const isCur = s.entity === dispSpk.entity;
+              const isPl = sSt === "playing" || sSt === "buffering";
+              return `<button type="button" class="act-chip ${isCur ? "on" : ""}" data-act-spk="${this._esc(s.name)}">${isPl ? this._eq() : '<span class="dot pa" style="width:6px;height:6px;"></span>'}<span>${this._esc(s.name)}</span>${sSong ? '<span class="song-snip">&middot; ' + this._esc(sSong) + "</span>" : ""}</button>`;
+            })
+            .join("") +
+          "</div>"
+        : "";
+
     el.innerHTML = `<div class="hero"><div class="hero-bg ${art && act ? "on" : ""}" style="${art && act ? "background-image:url('" + this._esc(art) + "')" : ""}"></div><div class="hero-in">
+      ${stripHtml}
       <div class="htop"><span class="hbadge"><span class="dot ${pl ? "pl" : act ? "pa" : ""}"></span><span>${this._esc(dispSpk.name)}</span></span>
       <div class="hact">${act ? '<button type="button" class="mbtn" id="hstop">' + this._svg("stop") + "<span>Stop</span></button>" : ""}<a class="mbtn sp" href="spotify://">${this._svg("spot")}<span>Spotify</span></a></div></div>
       <div class="trow">
         <button type="button" class="cov" id="hcov" aria-label="View Up Next Queue" style="${art && act ? "background-image:url('" + this._esc(art) + "')" : ""}">${art && act ? "" : this._svg("mus")}${act ? '<span class="cov-q">' + this._svg("queue") + "</span>" : ""}</button>
-        <div class="tmeta"><div class="ttitle">${this._esc(title)}</div><div class="tart">${this._esc(artist)}</div></div>
+        <div class="tmeta" id="htmeta" role="button" tabindex="0" aria-label="View Up Next Queue"><div class="ttitle">${this._esc(title)}</div><div class="tart">${this._esc(artist)}</div></div>
         <div class="right-ctl">
           <div class="tr"><button type="button" class="tb" id="hpr">${this._svg("prev")}</button><button type="button" class="tb pl" id="hpl">${pl ? this._svg("pause") : this._svg("play")}</button><button type="button" class="tb" id="hnx">${this._svg("next")}</button></div>
           <div class="mini-modes">
@@ -779,6 +827,20 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     };
     b("hcov", () => {
       if (act) this._openQueue(dispSpk);
+    });
+    b("htmeta", () => {
+      if (act) this._openQueue(dispSpk);
+    });
+    el.querySelectorAll("[data-act-spk]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = dedupActive.find((x) => x.name === btn.dataset.actSpk);
+        if (!target) return;
+        this._hass.callService("input_select", "select_option", {
+          entity_id: this._config.target_helper,
+          option: target.name,
+        });
+        if (this._queueOpen) this._openQueue(target);
+      });
     });
     b("hstop", () => {
       this._clearHold();
