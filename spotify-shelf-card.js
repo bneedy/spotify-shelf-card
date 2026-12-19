@@ -21,6 +21,24 @@ class SpotifyShelfCard extends HTMLElement {
     this._holdTimer = null;
     this._lastHero = null;
     this._lastVolSpks = [];
+    this._progTimer = null;
+    this._queueOpen = false;
+    this._queueLoading = false;
+    this._queueItems = [];
+    this._queueTitle = "";
+  }
+
+  connectedCallback() {
+    if (!this._progTimer) {
+      this._progTimer = setInterval(() => this._updateProgressOnly(), 1000);
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._progTimer) {
+      clearInterval(this._progTimer);
+      this._progTimer = null;
+    }
   }
 
   setConfig(config) {
@@ -79,6 +97,28 @@ class SpotifyShelfCard extends HTMLElement {
     return grads[h % grads.length];
   }
 
+  _fmtTime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ":" + (r < 10 ? "0" : "") + r;
+  }
+
+  _squigglyPath(width, cy, amp, period) {
+    let d = `M 0 ${cy}`;
+    const step = period / 2;
+    let x = 0;
+    let dir = -1;
+    while (x < width) {
+      const nx = x + step;
+      const cx = x + step / 2;
+      d += ` Q ${cx} ${cy + amp * dir} ${nx} ${cy}`;
+      x = nx;
+      dir = -dir;
+    }
+    return d;
+  }
+
   async _loadLibrary() {
     if (!this._hass || !this._config.config_entry_id || this._loadingLib) return;
     this._loadingLib = true;
@@ -126,6 +166,69 @@ class SpotifyShelfCard extends HTMLElement {
     } finally {
       this._loadingLib = false;
     }
+  }
+
+  async _openQueue(spk) {
+    if (!this._hass || !spk || !spk.entity) return;
+    this._queueOpen = true;
+    this._queueLoading = true;
+    this._queueItems = [];
+    this._queueTitle = spk.name || "Queue";
+    this._renderQueue();
+    try {
+      const metaRes = await this._hass.callWS({
+        type: "call_service",
+        domain: "music_assistant",
+        service: "get_queue",
+        target: { entity_id: spk.entity },
+        service_data: { limit: 0 },
+        return_response: true,
+      });
+      const metaRoot = (metaRes && metaRes.response) || metaRes || {};
+      const meta = metaRoot[spk.entity] || metaRoot;
+      const curIdx = Number.isFinite(Number(meta.current_index))
+        ? Number(meta.current_index)
+        : 0;
+      const nextOffset = curIdx + 1;
+
+      const listRes = await this._hass.callWS({
+        type: "call_service",
+        domain: "music_assistant",
+        service: "get_queue",
+        target: { entity_id: spk.entity },
+        service_data: { limit: 20, offset: nextOffset },
+        return_response: true,
+      });
+      const listRoot = (listRes && listRes.response) || listRes || {};
+      const data = listRoot[spk.entity] || listRoot;
+      const items = Array.isArray(data.queue_items) ? data.queue_items : [];
+      this._queueItems = items.slice(0, 20).map((qi, idx) => {
+        const mi = qi.media_item || {};
+        const art =
+          (mi.artists && mi.artists[0] && mi.artists[0].name) ||
+          (mi.album && mi.album.name) ||
+          "";
+        const img =
+          mi.image && !mi.image.startsWith("http://192.168.") ? mi.image : "";
+        return {
+          pos: idx + 1,
+          title: mi.name || qi.name || "Track",
+          artist: art,
+          image: img,
+          duration: qi.duration || 0,
+        };
+      });
+    } catch (_e) {
+      this._queueItems = [];
+    } finally {
+      this._queueLoading = false;
+      this._renderQueue();
+    }
+  }
+
+  _closeQueue() {
+    this._queueOpen = false;
+    this._renderQueue();
   }
 
   _scheduleSearch(q) {
@@ -191,6 +294,9 @@ class SpotifyShelfCard extends HTMLElement {
     if (!this._libLoaded && !this._loadingLib) {
       this._loadLibrary();
     }
+    if (!this._progTimer) {
+      this._progTimer = setInterval(() => this._updateProgressOnly(), 1000);
+    }
     const sig = this._calcSig();
     if (sig !== this._sig) {
       this._sig = sig;
@@ -254,6 +360,10 @@ class SpotifyShelfCard extends HTMLElement {
           ":" +
           (a.entity_picture_local || "") +
           ":" +
+          (a.media_position != null ? Math.floor(a.media_position) : "") +
+          ":" +
+          (a.media_duration != null ? Math.floor(a.media_duration) : "") +
+          ":" +
           (s.quiet_toggle ? this._s(s.quiet_toggle) : "")
       );
     }
@@ -295,6 +405,42 @@ class SpotifyShelfCard extends HTMLElement {
       (s) => this._s(s.entity) === "paused"
     );
     return pa || sel;
+  }
+
+  _getProgress(entityId) {
+    const o = this._o(entityId);
+    if (!o || !o.attributes) return { pos: 0, dur: 0, pct: 0 };
+    const a = o.attributes;
+    const dur = Number(a.media_duration) || 0;
+    let pos = Number(a.media_position) || 0;
+    if (o.state === "playing" && a.media_position_updated_at) {
+      const elapsed =
+        (Date.now() - new Date(a.media_position_updated_at).getTime()) / 1000;
+      if (Number.isFinite(elapsed) && elapsed > 0) pos += elapsed;
+    }
+    if (dur > 0) pos = Math.min(dur, Math.max(0, pos));
+    const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)) : 0;
+    return { pos, dur, pct };
+  }
+
+  _updateProgressOnly() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const prog = root.getElementById("prog-wrap");
+    if (!prog) return;
+    const ent = prog.dataset.entity;
+    if (!ent) return;
+    const o = this._o(ent);
+    if (!o || o.state !== "playing") return;
+    const { pos, dur, pct } = this._getProgress(ent);
+    const clip = root.getElementById("prog-clip-rect");
+    const dot = root.getElementById("prog-dot");
+    const tEl = root.getElementById("prog-elapsed");
+    const tDu = root.getElementById("prog-dur");
+    if (clip) clip.setAttribute("width", ((pct / 100) * 320).toFixed(2));
+    if (dot) dot.setAttribute("cx", ((pct / 100) * 320).toFixed(2));
+    if (tEl) tEl.textContent = this._fmtTime(pos);
+    if (tDu) tDu.textContent = dur > 0 ? this._fmtTime(dur) : "--:--";
   }
 
   _esc(v) {
@@ -368,10 +514,10 @@ class SpotifyShelfCard extends HTMLElement {
 
   _svg(k) {
     const m = {
-      prev: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>',
-      next: '<svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
-      play: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
-      pause: '<svg viewBox="0 0 24 24" width="21" height="21" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+      prev: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>',
+      next: '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
+      play: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+      pause: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
       stop: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M6 6h12v12H6z"/></svg>',
       spot: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm4.6 14.4a.75.75 0 0 1-1 .25c-2.8-1.7-6.3-2.1-10.5-1.15a.75.75 0 0 1-.33-1.46c4.6-1.05 8.5-.6 11.6 1.3a.75.75 0 0 1 .23 1.06zm1.2-2.7a.94.94 0 0 1-1.3.3c-3.2-1.95-8-2.5-11.8-1.37a.94.94 0 1 1-.54-1.8c4.3-1.3 9.6-.67 13.3 1.6a.94.94 0 0 1 .34 1.27zm.1-2.8C14.1 8.6 7.8 8.4 4.2 9.5a1.12 1.12 0 1 1-.65-2.15c4.2-1.27 11.2-1.02 15.6 1.6a1.12 1.12 0 0 1-1.25 1.95z"/></svg>',
       shuf: '<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>',
@@ -382,6 +528,7 @@ class SpotifyShelfCard extends HTMLElement {
       cast: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>',
       chev: '<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>',
       mus: '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>',
+      queue: '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>',
     };
     return m[k] || "";
   }
@@ -399,16 +546,23 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .mbtn{display:inline-flex;align-items:center;gap:5px;padding:5px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.12);background:rgba(0,0,0,.3);color:#fff;font-size:11px;font-weight:600;cursor:pointer;text-decoration:none}
 .mbtn:active{transform:scale(.95)}.mbtn.sp{border-color:rgba(29,185,84,.45);color:#1DB954}
 .trow{display:flex;align-items:center;gap:12px;min-height:76px}
-.cov{width:76px;height:76px;border-radius:14px;background-size:cover;background-position:center;background-color:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.4);flex-shrink:0;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.cov{width:76px;height:76px;border-radius:14px;background-size:cover;background-position:center;background-color:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;color:rgba(255,255,255,.4);flex-shrink:0;box-shadow:0 4px 14px rgba(0,0,0,.35);position:relative;border:none;padding:0;cursor:pointer;transition:transform .14s ease}
+.cov:active{transform:scale(.95)}
+.cov-q{position:absolute;right:4px;bottom:4px;width:18px;height:18px;border-radius:50%;background:rgba(0,0,0,.62);color:#fff;display:flex;align-items:center;justify-content:center;border:1px solid rgba(255,255,255,.18)}
 .tmeta{flex:1;min-width:0}
 .ttitle{font-size:15px;font-weight:700;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tart{font-size:12px;line-height:16px;color:rgba(255,255,255,.75);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-.tr{display:flex;align-items:center;gap:4px;flex-shrink:0}
-.tb{width:34px;height:34px;border-radius:50%;border:none;background:rgba(255,255,255,.1);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
-.tb:active{transform:scale(.92)}.tb.pl{width:40px;height:40px;background:#1DB954;color:#0b0e11;box-shadow:0 3px 12px rgba(29,185,84,.4)}
-.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
-.md{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;border-radius:999px;border:none;background:rgba(255,255,255,.09);color:rgba(255,255,255,.75);font-size:12px;font-weight:600;cursor:pointer}
-.md:active{transform:scale(.96)}.md.on{background:rgba(29,185,84,.24);color:#1DB954}
+.right-ctl{display:flex;flex-direction:column;align-items:flex-end;gap:6px;flex-shrink:0}
+.tr{display:flex;align-items:center;gap:4px}
+.tb{width:32px;height:32px;border-radius:50%;border:none;background:rgba(255,255,255,.1);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0}
+.tb:active{transform:scale(.92)}.tb.pl{width:38px;height:38px;background:#1DB954;color:#0b0e11;box-shadow:0 3px 12px rgba(29,185,84,.4)}
+.mini-modes{display:flex;align-items:center;gap:6px;justify-content:flex-end}
+.mm{width:28px;height:24px;border-radius:999px;border:none;background:rgba(255,255,255,.09);color:rgba(255,255,255,.65);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;transition:background .16s ease,color .16s ease,transform .12s ease}
+.mm:active{transform:scale(.92)}.mm.on{background:rgba(29,185,84,.24);color:#1DB954}
+/* Squiggly Progress Bar */
+.prog-wrap{margin-top:10px;padding-top:2px;cursor:pointer;user-select:none}
+.prog-svg{width:100%;height:18px;display:block;overflow:visible}
+.prog-times{display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;margin-top:-1px}
 .vols{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
 .vrow{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:6px 10px}
 .vmute{background:none;border:none;color:var(--secondary-text-color,#bbb);cursor:pointer;padding:4px;display:inline-flex;flex-shrink:0}.vmute.m{color:#ff5252}
@@ -466,6 +620,22 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .eq i:nth-child(1){height:5px}.eq i:nth-child(2){height:11px;animation-delay:.2s}.eq i:nth-child(3){height:7px;animation-delay:.4s}
 @keyframes eq{0%,100%{transform:scaleY(.4)}50%{transform:scaleY(1)}}
 @keyframes pu{0%,100%{opacity:1}50%{opacity:.45}}
+/* Queue Modal */
+.qmodal{position:fixed;inset:0;background:rgba(0,0,0,.62);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:flex;align-items:flex-end;justify-content:center;z-index:9998;opacity:0;pointer-events:none;transition:opacity .2s ease}
+.qmodal.open{opacity:1;pointer-events:auto}
+.qsheet{width:100%;max-width:520px;max-height:76vh;background:rgba(20,23,30,.96);border:1px solid rgba(255,255,255,.12);border-radius:22px 22px 0 0;padding:14px 14px 20px;box-sizing:border-box;display:flex;flex-direction:column;transform:translateY(24px);transition:transform .24s cubic-bezier(.2,.8,.2,1)}
+.qmodal.open .qsheet{transform:translateY(0)}
+.qhead{display:flex;align-items:center;justify-content:space-between;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:8px}
+.qtitle{font-size:15px;font-weight:700}
+.qclose{width:30px;height:30px;border-radius:50%;border:none;background:rgba(255,255,255,.1);color:#fff;font-size:18px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
+.qlist{overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px}
+.qitem{display:flex;align-items:center;gap:10px;padding:6px;border-radius:10px;background:rgba(255,255,255,.05)}
+.qidx{width:18px;text-align:center;font-size:11px;font-weight:700;color:rgba(255,255,255,.5);flex-shrink:0;font-variant-numeric:tabular-nums}
+.qth{width:38px;height:38px;border-radius:8px;background-size:cover;background-position:center;background-color:#242b38;flex-shrink:0}
+.qmeta{flex:1;min-width:0}
+.qnm{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qart{font-size:11px;color:rgba(255,255,255,.65);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qdur{font-size:11px;color:rgba(255,255,255,.5);font-variant-numeric:tabular-nums;flex-shrink:0}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(16px);background:rgba(20,24,30,.95);border:1px solid rgba(29,185,84,.55);color:#fff;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .2s ease,transform .2s ease;z-index:9999;white-space:nowrap}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 </style><ha-card>
@@ -475,7 +645,9 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
   <div class="sw"><input class="si" id="q" type="text" placeholder="Search Spotify..." autocomplete="off" /><button class="clr" id="clr" type="button">&times;</button></div>
 </div>
 <div class="dw" id="dw"><div class="di"><div class="db"><div class="sg" id="sg"></div><div class="qn" id="qn" style="display:none"></div></div></div></div>
-<div class="tabs" id="tabs"></div><div id="cnt"></div><div class="toast"></div>
+<div class="tabs" id="tabs"></div><div id="cnt"></div>
+<div class="qmodal" id="qmodal"><div class="qsheet"><div class="qhead"><span class="qtitle" id="qtitle">Up Next</span><button type="button" class="qclose" id="qclose" aria-label="Close">&times;</button></div><div class="qlist" id="qlist"></div></div></div>
+<div class="toast"></div>
 </ha-card>`;
     const r = this.shadowRoot;
     r.getElementById("sbtn").addEventListener("click", () => {
@@ -497,6 +669,36 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       this._searchRes = null;
       this._renderList();
     });
+    r.getElementById("qclose").addEventListener("click", () => this._closeQueue());
+    r.getElementById("qmodal").addEventListener("click", (e) => {
+      if (e.target.id === "qmodal") this._closeQueue();
+    });
+  }
+
+  _renderQueue() {
+    const r = this.shadowRoot;
+    const modal = r.getElementById("qmodal");
+    if (!modal) return;
+    modal.classList.toggle("open", this._queueOpen);
+    if (!this._queueOpen) return;
+    r.getElementById("qtitle").textContent = "Up Next \u00b7 " + this._queueTitle;
+    const list = r.getElementById("qlist");
+    if (this._queueLoading) {
+      list.innerHTML = '<div class="emp">Loading queue...</div>';
+      return;
+    }
+    if (!this._queueItems.length) {
+      list.innerHTML = '<div class="emp">No upcoming songs in queue.</div>';
+      return;
+    }
+    list.innerHTML = this._queueItems
+      .map((it) => {
+        const th = it.image
+          ? "background-image:url('" + this._esc(it.image) + "')"
+          : "background:linear-gradient(135deg,#253042,#141a24)";
+        return `<div class="qitem"><span class="qidx">${it.pos}</span><div class="qth" style="${th}"></div><div class="qmeta"><div class="qnm">${this._esc(it.title)}</div><div class="qart">${this._esc(it.artist)}</div></div><span class="qdur">${it.duration > 0 ? this._fmtTime(it.duration) : ""}</span></div>`;
+      })
+      .join("");
   }
 
   _renderHero() {
@@ -535,20 +737,49 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       this._lastHero = null;
     }
 
-    const shuf = this._s(this._config.shuffle_helper) === "on",
-      rep = this._s(this._config.repeat_helper) || "all";
+    const shuf = this._s(this._config.shuffle_helper) === "on";
+    const rep = this._s(this._config.repeat_helper) || "all";
+    const repOn = rep !== "off";
+    const repIcon = rep === "one" ? this._svg("rep1") : this._svg("rep");
+    const repTitle = rep === "one" ? "Loop 1" : rep === "all" ? "Loop All" : "Repeat Off";
+
+    const { pos, dur, pct } = act ? this._getProgress(dispSpk.entity) : { pos: 0, dur: 0, pct: 0 };
+    const waveD = this._squigglyPath(320, 9, 3.2, 16);
+    const clipW = ((pct / 100) * 320).toFixed(2);
+
     el.innerHTML = `<div class="hero"><div class="hero-bg ${art && act ? "on" : ""}" style="${art && act ? "background-image:url('" + this._esc(art) + "')" : ""}"></div><div class="hero-in">
       <div class="htop"><span class="hbadge"><span class="dot ${pl ? "pl" : act ? "pa" : ""}"></span><span>${this._esc(dispSpk.name)}</span></span>
       <div class="hact">${act ? '<button type="button" class="mbtn" id="hstop">' + this._svg("stop") + "<span>Stop</span></button>" : ""}<a class="mbtn sp" href="spotify://">${this._svg("spot")}<span>Spotify</span></a></div></div>
-      <div class="trow"><div class="cov" style="${art && act ? "background-image:url('" + this._esc(art) + "')" : ""}">${art && act ? "" : this._svg("mus")}</div>
-      <div class="tmeta"><div class="ttitle">${this._esc(title)}</div><div class="tart">${this._esc(artist)}</div></div>
-      <div class="tr"><button type="button" class="tb" id="hpr">${this._svg("prev")}</button><button type="button" class="tb pl" id="hpl">${pl ? this._svg("pause") : this._svg("play")}</button><button type="button" class="tb" id="hnx">${this._svg("next")}</button></div></div>
-      <div class="modes"><button type="button" class="md ${shuf ? "on" : ""}" id="msh">${this._svg("shuf")}<span>Shuffle</span></button><button type="button" class="md ${rep === "all" ? "on" : ""}" id="mal">${this._svg("rep")}<span>Loop All</span></button><button type="button" class="md ${rep === "one" ? "on" : ""}" id="mon">${this._svg("rep1")}<span>Loop 1</span></button></div>
+      <div class="trow">
+        <button type="button" class="cov" id="hcov" aria-label="View Up Next Queue" style="${art && act ? "background-image:url('" + this._esc(art) + "')" : ""}">${art && act ? "" : this._svg("mus")}${act ? '<span class="cov-q">' + this._svg("queue") + "</span>" : ""}</button>
+        <div class="tmeta"><div class="ttitle">${this._esc(title)}</div><div class="tart">${this._esc(artist)}</div></div>
+        <div class="right-ctl">
+          <div class="tr"><button type="button" class="tb" id="hpr">${this._svg("prev")}</button><button type="button" class="tb pl" id="hpl">${pl ? this._svg("pause") : this._svg("play")}</button><button type="button" class="tb" id="hnx">${this._svg("next")}</button></div>
+          <div class="mini-modes">
+            <button type="button" class="mm ${shuf ? "on" : ""}" id="msh" title="Shuffle">${this._svg("shuf")}</button>
+            <button type="button" class="mm ${repOn ? "on" : ""}" id="mrep" title="${repTitle}">${repIcon}</button>
+          </div>
+        </div>
+      </div>
+      <div class="prog-wrap" id="prog-wrap" data-entity="${this._esc(dispSpk.entity)}">
+        <svg class="prog-svg" viewBox="0 0 320 18" preserveAspectRatio="none">
+          <defs>
+            <clipPath id="prog-clip"><rect id="prog-clip-rect" x="0" y="0" width="${clipW}" height="18"></rect></clipPath>
+          </defs>
+          <line x1="0" y1="9" x2="320" y2="9" stroke="rgba(255,255,255,0.22)" stroke-width="2.6" stroke-linecap="round"></line>
+          <path d="${waveD}" fill="none" stroke="#1DB954" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#prog-clip)"></path>
+          <circle id="prog-dot" cx="${clipW}" cy="9" r="5" fill="#1DB954" stroke="#ffffff" stroke-width="1.5"></circle>
+        </svg>
+        <div class="prog-times"><span id="prog-elapsed">${this._fmtTime(pos)}</span><span id="prog-dur">${dur > 0 ? this._fmtTime(dur) : "--:--"}</span></div>
+      </div>
     </div></div>`;
     const b = (id, fn) => {
       const n = el.querySelector("#" + id);
       if (n) n.addEventListener("click", fn);
     };
+    b("hcov", () => {
+      if (act) this._openQueue(dispSpk);
+    });
     b("hstop", () => {
       this._clearHold();
       this._hass.callService("media_player", "media_stop", {
@@ -576,16 +807,19 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     b("msh", () =>
       this._hass.callService("script", "toggle_living_room_shuffle", {})
     );
-    b("mal", () =>
-      this._hass.callService("script", "set_living_room_repeat_mode", {
-        mode: "all",
-      })
+    b("mrep", () =>
+      this._hass.callService("script", "cycle_living_room_repeat", {})
     );
-    b("mon", () =>
-      this._hass.callService("script", "set_living_room_repeat_mode", {
-        mode: "one",
-      })
-    );
+    b("prog-wrap", (e) => {
+      if (!act || dur <= 0) return;
+      const rect = e.currentTarget.getBoundingClientRect();
+      const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      const seekSec = Math.floor(ratio * dur);
+      this._hass.callService("media_player", "media_seek", {
+        entity_id: dispSpk.entity,
+        seek_position: seekSec,
+      });
+    });
   }
 
   _renderVols() {
@@ -839,6 +1073,6 @@ if (!window.customCards.some((c) => c.type === "spotify-shelf-card")) {
     type: "spotify-shelf-card",
     name: "Spotify Shelf Card",
     description:
-      "All-in-one Spotify-style Media Hub with live Spotify search, Music Assistant library, Now Playing, active volumes, and Move Music To",
+      "All-in-one Spotify-style Media Hub with squiggly progress bar, Up Next queue popup, live Spotify search, Music Assistant library, Now Playing, active volumes, and Move Music To",
   });
 }
