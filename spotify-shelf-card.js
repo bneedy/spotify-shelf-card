@@ -26,6 +26,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._queueLoading = false;
     this._queueItems = [];
     this._queueTitle = "";
+    this._queueSpk = null;
   }
 
   connectedCallback() {
@@ -174,6 +175,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._queueLoading = true;
     this._queueItems = [];
     this._queueTitle = spk.name || "Queue";
+    this._queueSpk = spk;
     this._renderQueue();
     try {
       const metaRes = await this._hass.callWS({
@@ -212,6 +214,7 @@ class SpotifyShelfCard extends HTMLElement {
           mi.image && !mi.image.startsWith("http://192.168.") ? mi.image : "";
         return {
           pos: idx + 1,
+          qid: qi.queue_item_id || "",
           title: mi.name || qi.name || "Track",
           artist: art,
           image: img,
@@ -636,7 +639,9 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .qtitle{font-size:14px;font-weight:700}
 .qclose{width:28px;height:28px;border-radius:50%;border:none;background:rgba(255,255,255,.12);color:#fff;font-size:18px;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center}
 .qlist{overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px;flex:1;min-height:0}
-.qitem{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.06);flex-shrink:0}
+.qitem{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:10px;background:rgba(255,255,255,.06);flex-shrink:0;border:none;width:100%;box-sizing:border-box;text-align:left;color:var(--primary-text-color,#fff);cursor:pointer;font-family:inherit;transition:background .14s ease,transform .12s ease}
+.qitem:hover{background:rgba(255,255,255,.11)}
+.qitem:active{transform:scale(.98);background:rgba(29,185,84,.2)}
 .qidx{width:18px;text-align:center;font-size:11px;font-weight:700;color:rgba(255,255,255,.5);flex-shrink:0;font-variant-numeric:tabular-nums}
 .qth{width:38px;height:38px;border-radius:8px;background-size:cover;background-position:center;background-color:#242b38;flex-shrink:0}
 .qmeta{flex:1;min-width:0}
@@ -726,9 +731,28 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
         const th = it.image
           ? "background-image:url('" + this._esc(it.image) + "')"
           : "background:linear-gradient(135deg,#253042,#141a24)";
-        return `<div class="qitem"><span class="qidx">${it.pos}</span><div class="qth" style="${th}"></div><div class="qmeta"><div class="qnm">${this._esc(it.title)}</div><div class="qart">${this._esc(it.artist)}</div></div><span class="qdur">${it.duration > 0 ? this._fmtTime(it.duration) : ""}</span></div>`;
+        return `<button type="button" class="qitem" data-qid="${this._esc(it.qid || "")}" data-qtitle="${this._esc(it.title)}"><span class="qidx">${it.pos}</span><div class="qth" style="${th}"></div><div class="qmeta"><div class="qnm">${this._esc(it.title)}</div><div class="qart">${this._esc(it.artist)}</div></div><span class="qdur">${it.duration > 0 ? this._fmtTime(it.duration) : ""}</span></button>`;
       })
       .join("");
+    list.querySelectorAll(".qitem").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const qid = btn.dataset.qid;
+        const qtitle = btn.dataset.qtitle || "track";
+        if (!qid || !this._queueSpk || !this._hass) return;
+        this._bumpHold();
+        this._say("Playing " + qtitle + "...");
+        this._hass.callService("mass_queue", "play_queue_item", {
+          entity: this._queueSpk.entity,
+          queue_item_id: qid,
+        });
+        const target = this._queueSpk;
+        setTimeout(() => {
+          if (this._queueOpen && this._queueSpk === target) {
+            this._openQueue(target);
+          }
+        }, 1200);
+      });
+    });
   }
 
   _renderHero() {
