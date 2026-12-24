@@ -850,10 +850,14 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       if (n) n.addEventListener("click", fn);
     };
     b("hcov", () => {
-      if (act) this._openQueue(dispSpk);
+      if (!act) return;
+      if (this._queueOpen) this._closeQueue();
+      else this._openQueue(dispSpk);
     });
     b("htmeta", () => {
-      if (act) this._openQueue(dispSpk);
+      if (!act) return;
+      if (this._queueOpen) this._closeQueue();
+      else this._openQueue(dispSpk);
     });
     el.querySelectorAll("[data-act-spk]").forEach((btn) => {
       btn.addEventListener("click", () => {
