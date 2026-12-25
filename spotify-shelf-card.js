@@ -21,6 +21,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._holdTimer = null;
     this._lastHero = null;
     this._lastVolSpks = [];
+    this._lastSpkActiveAt = new Map();
     this._progTimer = null;
     this._queueOpen = false;
     this._queueLoading = false;
@@ -321,19 +322,26 @@ class SpotifyShelfCard extends HTMLElement {
   }
 
   _inHoldWindow() {
-    return Date.now() - this._lastActiveAt < 5000;
+    return Date.now() - this._lastActiveAt < 8000;
   }
 
-  _bumpHold() {
-    this._lastActiveAt = Date.now();
+  _bumpHold(holdVols = false) {
+    const now = Date.now();
+    this._lastActiveAt = now;
+    if (holdVols) {
+      for (const s of this._lastVolSpks) {
+        if (s && s.entity) this._lastSpkActiveAt.set(s.entity, now);
+      }
+    }
     clearTimeout(this._holdTimer);
-    this._holdTimer = setTimeout(() => this._renderAll(), 5100);
+    this._holdTimer = setTimeout(() => this._renderAll(), 8100);
   }
 
   _clearHold() {
     this._lastActiveAt = 0;
     this._lastHero = null;
     this._lastVolSpks = [];
+    this._lastSpkActiveAt.clear();
     clearTimeout(this._holdTimer);
   }
 
@@ -739,7 +747,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
         const qid = btn.dataset.qid;
         const qtitle = btn.dataset.qtitle || "track";
         if (!qid || !this._queueSpk || !this._hass) return;
-        this._bumpHold();
+        this._bumpHold(true);
         this._say("Playing " + qtitle + "...");
         this._hass.callService("mass_queue", "play_queue_item", {
           entity: this._queueSpk.entity,
@@ -878,7 +886,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       this._renderAll();
     });
     b("hpr", () => {
-      this._bumpHold();
+      this._bumpHold(true);
       this._hass.callService("media_player", "media_previous_track", {
         entity_id: dispSpk.entity,
       });
@@ -889,7 +897,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       })
     );
     b("hnx", () => {
-      this._bumpHold();
+      this._bumpHold(true);
       this._hass.callService("media_player", "media_next_track", {
         entity_id: dispSpk.entity,
       });
@@ -915,16 +923,18 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
   _renderVols() {
     const el = this.shadowRoot.getElementById("vols");
     if (this._drag.size > 0) return;
-    let act = (this._config.speakers || []).filter((s) =>
-      this._isActiveState(this._s(s.entity))
-    );
-    if (act.length) {
-      this._lastVolSpks = act;
-    } else if (this._inHoldWindow() && this._lastVolSpks.length) {
-      act = this._lastVolSpks;
-    } else {
-      this._lastVolSpks = [];
+    const now = Date.now();
+    const spks = this._config.speakers || [];
+    const act = [];
+    for (const s of spks) {
+      if (this._isActiveState(this._s(s.entity))) {
+        this._lastSpkActiveAt.set(s.entity, now);
+        act.push(s);
+      } else if (now - (this._lastSpkActiveAt.get(s.entity) || 0) < 8000) {
+        act.push(s);
+      }
     }
+    this._lastVolSpks = act;
     if (!act.length) {
       el.innerHTML = "";
       return;
