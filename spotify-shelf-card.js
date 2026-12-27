@@ -22,6 +22,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastHero = null;
     this._lastVolSpks = [];
     this._lastSpkActiveAt = new Map();
+    this._lastGroupMembers = new Map();
     this._progTimer = null;
     this._queueOpen = false;
     this._queueLoading = false;
@@ -342,6 +343,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastHero = null;
     this._lastVolSpks = [];
     this._lastSpkActiveAt.clear();
+    this._lastGroupMembers.clear();
     clearTimeout(this._holdTimer);
   }
 
@@ -575,8 +577,16 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .prog-wrap{margin-top:10px;padding-top:2px;cursor:pointer;user-select:none}
 .prog-svg{width:100%;height:18px;display:block;overflow:visible}
 .prog-times{display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;margin-top:-1px}
-.vols{display:flex;flex-direction:column;gap:6px;margin-bottom:10px}
+.vols{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.vgroup{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
 .vrow{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:6px 10px}
+.vgroup .vrow.vparent{background:rgba(29,185,84,.08);border-color:rgba(29,185,84,.22)}
+.vtree{position:relative;margin-left:16px;padding-left:14px;display:flex;flex-direction:column;gap:5px;padding-top:5px}
+.vtree::before{content:"";position:absolute;left:0;top:0;bottom:17px;width:1.5px;background:rgba(29,185,84,.38);border-radius:2px}
+.vrow.vchild{position:relative;background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.05);padding:5px 9px}
+.vrow.vchild::before{content:"";position:absolute;left:-14px;top:50%;width:14px;height:1.5px;background:rgba(29,185,84,.38);transform:translateY(-50%)}
+.vrow.vchild .vname{width:82px;font-weight:500;color:rgba(255,255,255,.86)}
+.vrow.vparent .vname{font-weight:700}
 .vmute{background:none;border:none;color:var(--secondary-text-color,#bbb);cursor:pointer;padding:4px;display:inline-flex;flex-shrink:0}.vmute.m{color:#ff5252}
 .vname{font-size:12px;font-weight:600;width:90px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0}
 .vsl{flex:1;accent-color:#1DB954;height:6px;cursor:pointer;min-width:60px}
@@ -920,6 +930,60 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     });
   }
 
+  _buildVolGroups(act) {
+    const byId = new Map(act.map((s) => [s.entity, s]));
+    const memberInfo = act.map((s) => {
+      const o = this._o(s.entity);
+      const liveGm =
+        o && o.attributes && Array.isArray(o.attributes.group_members)
+          ? o.attributes.group_members.filter((m) => m && m !== s.entity)
+          : [];
+      if (liveGm.length) {
+        this._lastGroupMembers.set(s.entity, liveGm);
+      }
+      const gm = (liveGm.length ? liveGm : this._lastGroupMembers.get(s.entity) || []).filter(
+        (m) => byId.has(m)
+      );
+      return { spk: s, members: gm };
+    });
+    const groupsFirst = memberInfo
+      .filter((x) => x.members.length > 0)
+      .sort((a, b) => b.members.length - a.members.length);
+    const claimed = new Set();
+    const groupMap = new Map();
+    for (const g of groupsFirst) {
+      if (claimed.has(g.spk.entity)) continue;
+      const kids = [];
+      for (const mId of g.members) {
+        if (!claimed.has(mId) && byId.has(mId)) {
+          kids.push(byId.get(mId));
+          claimed.add(mId);
+        }
+      }
+      if (kids.length) {
+        groupMap.set(g.spk.entity, kids);
+        claimed.add(g.spk.entity);
+      }
+    }
+    const entries = [];
+    for (const s of act) {
+      if (groupMap.has(s.entity)) {
+        entries.push({ parent: s, children: groupMap.get(s.entity) });
+      } else if (!claimed.has(s.entity)) {
+        entries.push({ parent: s, children: [] });
+      }
+    }
+    return entries;
+  }
+
+  _volRowHtml(s, cls) {
+    const o = this._o(s.entity),
+      a = (o && o.attributes) || {};
+    const pct = a.volume_level != null ? Math.round(a.volume_level * 100) : 0,
+      mut = !!a.is_volume_muted;
+    return `<div class="vrow${cls ? " " + cls : ""}"><button type="button" class="vmute ${mut ? "m" : ""}" data-m="${this._esc(s.entity)}" data-v="${mut ? 1 : 0}">${mut ? this._svg("mute") : this._svg("vol")}</button><span class="vname">${this._esc(s.name)}</span><input type="range" class="vsl" min="0" max="100" value="${pct}" data-s="${this._esc(s.entity)}" /><span class="vpct" data-p="${this._esc(s.entity)}">${pct}%</span></div>`;
+  }
+
   _renderVols() {
     const el = this.shadowRoot.getElementById("vols");
     if (this._drag.size > 0) return;
@@ -939,16 +1003,21 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       el.innerHTML = "";
       return;
     }
+    const entries = this._buildVolGroups(act);
     el.innerHTML =
       '<div class="vols">' +
-      act
-        .map((s) => {
-          const o = this._o(s.entity),
-            a = (o && o.attributes) || {};
-          const pct =
-              a.volume_level != null ? Math.round(a.volume_level * 100) : 0,
-            mut = !!a.is_volume_muted;
-          return `<div class="vrow"><button type="button" class="vmute ${mut ? "m" : ""}" data-m="${this._esc(s.entity)}" data-v="${mut ? 1 : 0}">${mut ? this._svg("mute") : this._svg("vol")}</button><span class="vname">${this._esc(s.name)}</span><input type="range" class="vsl" min="0" max="100" value="${pct}" data-s="${this._esc(s.entity)}" /><span class="vpct" data-p="${this._esc(s.entity)}">${pct}%</span></div>`;
+      entries
+        .map((e) => {
+          if (e.children.length) {
+            return (
+              '<div class="vgroup">' +
+              this._volRowHtml(e.parent, "vparent") +
+              '<div class="vtree">' +
+              e.children.map((c) => this._volRowHtml(c, "vchild")).join("") +
+              "</div></div>"
+            );
+          }
+          return this._volRowHtml(e.parent, "");
         })
         .join("") +
       "</div>";
