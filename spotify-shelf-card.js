@@ -267,7 +267,7 @@ class SpotifyShelfCard extends HTMLElement {
           config_entry_id: this._config.config_entry_id,
           name: q,
           media_type: ["track", "album", "artist", "playlist"],
-          limit: 6,
+          limit: 8,
         },
         return_response: true,
       });
@@ -815,6 +815,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     q.addEventListener("input", (e) => {
       this._q = e.target.value || "";
       clr.classList.toggle("v", this._q.length > 0);
+      this._renderTabs();
       this._scheduleSearch(this._q);
     });
     clr.addEventListener("click", () => {
@@ -823,6 +824,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       clr.classList.remove("v");
       this._searching = false;
       this._searchRes = null;
+      this._renderTabs();
       this._renderList();
     });
     r.getElementById("qclose").addEventListener("click", () => this._closeQueue());
@@ -1236,13 +1238,34 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       qn.style.display = "block";
       qn.textContent = "Quiet hours active - " + hidden + " hidden";
     } else qn.style.display = "none";
-    const tabs = r.getElementById("tabs");
-    tabs.innerHTML = [
-      ["all", "All"],
-      ["playlists", "Playlists"],
-      ["radios", "Radios"],
-      ["mixes", "Mixes"],
-    ]
+    this._renderTabs();
+    this._renderList();
+  }
+
+  _renderTabs() {
+    const tabs = this.shadowRoot && this.shadowRoot.getElementById("tabs");
+    if (!tabs) return;
+    const searching = this._q.trim().length > 0;
+    if (!searching && (this._tab === "tracks" || this._tab === "albums" || this._tab === "artists")) {
+      this._tab = "all";
+    }
+    const items = searching
+      ? [
+          ["all", "All"],
+          ["playlists", "Playlists"],
+          ["tracks", "Songs"],
+          ["albums", "Albums"],
+          ["artists", "Artists"],
+          ["radios", "Radios"],
+          ["mixes", "Mixes"],
+        ]
+      : [
+          ["all", "All"],
+          ["playlists", "Playlists"],
+          ["radios", "Radios"],
+          ["mixes", "Mixes"],
+        ];
+    tabs.innerHTML = items
       .map(
         ([k, l]) =>
           `<button type="button" class="tab ${this._tab === k ? "on" : ""}" data-t="${k}">${l}</button>`
@@ -1251,10 +1274,10 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     tabs.querySelectorAll("[data-t]").forEach((b) =>
       b.addEventListener("click", () => {
         this._tab = b.dataset.t;
-        this._renderAll();
+        this._renderTabs();
+        this._renderList();
       })
     );
-    this._renderList();
   }
 
   _card(i, now, mtype) {
@@ -1358,11 +1381,18 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
           "</div>"
         : '<div class="emp">No items in this category</div>';
     } else {
-      const fl = all.filter(
-        (i) =>
-          (this._tab === "all" || i.category === this._tab) &&
-          i.name.toLowerCase().includes(q)
-      );
+      const libTab =
+        this._tab === "all" ||
+        this._tab === "playlists" ||
+        this._tab === "radios" ||
+        this._tab === "mixes";
+      const fl = libTab
+        ? all.filter(
+            (i) =>
+              (this._tab === "all" || i.category === this._tab) &&
+              i.name.toLowerCase().includes(q)
+          )
+        : [];
       if (fl.length) {
         h +=
           '<div class="sh"><span class="st">Your Library</span></div><div class="shelf">' +
@@ -1372,8 +1402,31 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       if (this._searching) {
         h += '<div class="emp">Searching Spotify &amp; Music Assistant...</div>';
       } else if (this._searchRes) {
-        const { tracks, albums, artists } = this._searchRes;
-        if (tracks.length) {
+        const tracks = this._searchRes.tracks || [];
+        const albums = this._searchRes.albums || [];
+        const artists = this._searchRes.artists || [];
+        const rawPlaylists = this._searchRes.playlists || [];
+        const libIds = new Set(fl.map((i) => i.id));
+        const playlists = rawPlaylists.filter((p) => {
+          if (!p || !p.uri || libIds.has(p.uri)) return false;
+          if (this._tab === "radios" || this._tab === "mixes") {
+            return this._categorize(p.name) === this._tab;
+          }
+          return true;
+        });
+
+        const showTracks = this._tab === "all" || this._tab === "tracks";
+        const showPlaylists =
+          this._tab === "all" ||
+          this._tab === "playlists" ||
+          this._tab === "radios" ||
+          this._tab === "mixes";
+        const showAlbums = this._tab === "all" || this._tab === "albums";
+        const showArtists = this._tab === "all" || this._tab === "artists";
+
+        let shown = fl.length;
+        if (showTracks && tracks.length) {
+          shown += tracks.length;
           h += '<div class="sh"><span class="st">Songs</span></div><div class="tlist">' + tracks.map((t) => {
             const art = (t.artists && t.artists[0] && t.artists[0].name) || (t.album && t.album.name) || "Song";
             const img = t.image && !t.image.startsWith("http://192.168.") ? t.image : "";
@@ -1381,13 +1434,74 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
             return `<button type="button" class="srow" data-id="${this._esc(t.uri)}" data-nm="${this._esc(t.name)}" data-mt="track"><div class="sth" style="${th}"></div><div class="smeta"><div class="snm">${this._esc(t.name)}</div><div class="ssb">${this._esc(art)}</div></div><span class="pb" style="position:static;flex-shrink:0;">${this._svg("play")}</span></button>`;
           }).join("") + "</div>";
         }
-        if (albums.length) {
-          h += '<div class="sh"><span class="st">Albums</span><span class="shi">Swipe &rarr;</span></div><div class="shelf">' + albums.map((al) => this._card({ id: al.uri, name: al.name, image: al.image && !al.image.startsWith("http://192.168.") ? al.image : "" }, false, "album")).join("") + "</div>";
+        if (showPlaylists && playlists.length) {
+          shown += playlists.length;
+          const pLbl =
+            this._tab === "radios"
+              ? "Spotify Radios"
+              : this._tab === "mixes"
+              ? "Spotify Mixes"
+              : "Spotify Playlists";
+          const useGrid = this._tab !== "all";
+          const pCards = playlists
+            .map((p) =>
+              this._card(
+                {
+                  id: p.uri,
+                  name: p.name,
+                  image: p.image && !p.image.startsWith("http://192.168.") ? p.image : "",
+                  grad: this._gradFor(p.name),
+                },
+                p.uri === actId,
+                "playlist"
+              )
+            )
+            .join("");
+          h += useGrid
+            ? `<div class="sh"><span class="st">${pLbl}</span></div><div class="cg">${pCards}</div>`
+            : `<div class="sh"><span class="st">${pLbl}</span><span class="shi">Swipe &rarr;</span></div><div class="shelf">${pCards}</div>`;
         }
-        if (artists.length) {
-          h += '<div class="sh"><span class="st">Artists</span><span class="shi">Swipe &rarr;</span></div><div class="shelf">' + artists.map((ar) => this._card({ id: ar.uri, name: ar.name, image: ar.image && !ar.image.startsWith("http://192.168.") ? ar.image : "" }, false, "artist")).join("") + "</div>";
+        if (showAlbums && albums.length) {
+          shown += albums.length;
+          const useGrid = this._tab === "albums";
+          const aCards = albums
+            .map((al) =>
+              this._card(
+                {
+                  id: al.uri,
+                  name: al.name,
+                  image: al.image && !al.image.startsWith("http://192.168.") ? al.image : "",
+                },
+                false,
+                "album"
+              )
+            )
+            .join("");
+          h += useGrid
+            ? `<div class="sh"><span class="st">Albums</span></div><div class="cg">${aCards}</div>`
+            : `<div class="sh"><span class="st">Albums</span><span class="shi">Swipe &rarr;</span></div><div class="shelf">${aCards}</div>`;
         }
-        if (!fl.length && !tracks.length && !albums.length && !artists.length) {
+        if (showArtists && artists.length) {
+          shown += artists.length;
+          const useGrid = this._tab === "artists";
+          const arCards = artists
+            .map((ar) =>
+              this._card(
+                {
+                  id: ar.uri,
+                  name: ar.name,
+                  image: ar.image && !ar.image.startsWith("http://192.168.") ? ar.image : "",
+                },
+                false,
+                "artist"
+              )
+            )
+            .join("");
+          h += useGrid
+            ? `<div class="sh"><span class="st">Artists</span></div><div class="cg">${arCards}</div>`
+            : `<div class="sh"><span class="st">Artists</span><span class="shi">Swipe &rarr;</span></div><div class="shelf">${arCards}</div>`;
+        }
+        if (!shown) {
           h += '<div class="emp">No results for "' + this._esc(this._q) + '"</div>';
         }
       } else if (!fl.length) {
