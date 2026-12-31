@@ -24,6 +24,9 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastSpkActiveAt = new Map();
     this._lastGroupMembers = new Map();
     this._startedPlaylist = new Map();
+    this._detectedAlbum = new Map();
+    this._lastCheckedMedia = new Map();
+    this._recentHistory = this._loadRecentHistory();
     this._progTimer = null;
     this._queueOpen = false;
     this._queueLoading = false;
@@ -346,6 +349,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastSpkActiveAt.clear();
     this._lastGroupMembers.clear();
     this._startedPlaylist.clear();
+    this._detectedAlbum.clear();
     clearTimeout(this._holdTimer);
   }
 
@@ -477,13 +481,104 @@ class SpotifyShelfCard extends HTMLElement {
     this._toast = setTimeout(() => el.classList.remove("show"), 2200);
   }
 
+  _loadRecentHistory() {
+    try {
+      const raw = localStorage.getItem("ssc_recent_v1");
+      const arr = raw ? JSON.parse(raw) : [];
+      return Array.isArray(arr) ? arr.filter((x) => x && x.id && x.name).slice(0, 8) : [];
+    } catch (_e) {
+      return [];
+    }
+  }
+
+  _saveRecentHistory() {
+    try {
+      localStorage.setItem("ssc_recent_v1", JSON.stringify(this._recentHistory.slice(0, 8)));
+    } catch (_e) {
+      // ignore storage quota errors
+    }
+  }
+
+  _pushRecent(item) {
+    if (!item || !item.id || !item.name) return;
+    const norm = {
+      id: item.id,
+      name: item.name,
+      media_type: item.media_type || "playlist",
+      image: item.image || "",
+      grad: item.grad || this._gradFor(item.name),
+    };
+    this._recentHistory = [
+      norm,
+      ...this._recentHistory.filter((x) => x.id !== norm.id),
+    ].slice(0, 8);
+    this._saveRecentHistory();
+  }
+
+  async _detectCurrentAlbum(spk, mediaId) {
+    if (!this._hass || !spk || !spk.entity || !mediaId) return;
+    if (this._lastCheckedMedia.get(spk.entity) === mediaId) return;
+    this._lastCheckedMedia.set(spk.entity, mediaId);
+    try {
+      const res = await this._hass.callWS({
+        type: "call_service",
+        domain: "music_assistant",
+        service: "get_queue",
+        target: { entity_id: spk.entity },
+        service_data: { limit: 2 },
+        return_response: true,
+      });
+      const root = (res && res.response) || res || {};
+      const data = root[spk.entity] || root;
+      const cur = data && data.current_item && data.current_item.media_item;
+      const curAlb = cur && cur.album;
+      if (!curAlb || !curAlb.uri || !curAlb.name) return;
+      const nextItem = data && data.next_item && data.next_item.media_item;
+      const qItems = Array.isArray(data && data.queue_items) ? data.queue_items : [];
+      const nextAlb =
+        (nextItem && nextItem.album) ||
+        (qItems[0] && qItems[0].media_item && qItems[0].media_item.album);
+      // Treat as an album session when the current and next queued tracks share the same album URI
+      if (nextAlb && nextAlb.uri === curAlb.uri) {
+        const img =
+          curAlb.image && !curAlb.image.startsWith("http://192.168.") ? curAlb.image : "";
+        this._pushRecent({
+          id: curAlb.uri,
+          name: curAlb.name,
+          media_type: "album",
+          image: img,
+        });
+        // Clear stale started-playlist if user switched to an album outside the card
+        if (!this._startedPlaylist.has(spk.entity) || this._startedPlaylist.get(spk.entity) !== curAlb.uri) {
+          this._detectedAlbum.set(spk.entity, curAlb.uri);
+        }
+        this._renderList();
+      } else if (this._detectedAlbum.has(spk.entity)) {
+        this._detectedAlbum.delete(spk.entity);
+        this._renderList();
+      }
+    } catch (_e) {
+      // ignore queue lookup errors
+    }
+  }
+
   _play(id, name, mediaType) {
     const mtype = mediaType || "playlist";
     const spk = this._sel();
     this._bumpHold(true);
     this._say("Playing " + name + " on " + spk.name + "...");
-    if (mtype === "playlist") {
+    this._detectedAlbum.delete(spk.entity);
+    if (mtype === "playlist" || mtype === "album") {
       this._startedPlaylist.set(spk.entity, id);
+      const found = this._byId.get(id);
+      const hist = this._recentHistory.find((x) => x.id === id);
+      this._pushRecent({
+        id,
+        name,
+        media_type: mtype,
+        image: (found && found.image) || (hist && hist.image) || "",
+        grad: (found && found.grad) || (hist && hist.grad) || this._gradFor(name),
+      });
     } else {
       this._startedPlaylist.delete(spk.entity);
     }
@@ -807,6 +902,9 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       artist = a.media_artist || (this._lastHero && this._lastHero.artist) || spk.name;
       dispSpk = spk;
       this._lastHero = { pl, art, title, artist, spk };
+      if (pl && a.media_content_id && !this._startedPlaylist.has(spk.entity)) {
+        this._detectCurrentAlbum(spk, a.media_content_id);
+      }
     } else if (hold) {
       pl = this._lastHero.pl;
       act = true;
@@ -1152,9 +1250,24 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       pl = this._s(spk.entity) === "playing",
       all = this._allItems();
 
-    const rec =
+    const rec = [];
+    const seenRec = new Set();
+    for (const r of this._recentHistory) {
+      if (rec.length >= 4) break;
+      if (!r || !r.id || seenRec.has(r.id)) continue;
+      seenRec.add(r.id);
+      const f = this._byId.get(r.id);
+      rec.push({
+        id: r.id,
+        name: r.name || (f ? f.name : "Recent"),
+        media_type: r.media_type || "playlist",
+        image: r.image || (f ? f.image : ""),
+        grad: r.grad || (f ? f.grad : this._gradFor(r.name)),
+      });
+    }
+    const fallbackRec =
       this._liveItems && this._liveItems.length >= 4
-        ? this._liveItems.slice(0, 4)
+        ? this._liveItems.slice(0, 8)
         : this._config.recent_entities
             .map((e) => this._s(e))
             .filter((v) => v && v.includes("|"))
@@ -1164,15 +1277,31 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
               return {
                 id,
                 name: nm || (f ? f.name : "Recent"),
+                media_type: "playlist",
                 image: f ? f.image : "",
                 grad: f ? f.grad : "",
               };
             });
+    for (const r of fallbackRec) {
+      if (rec.length >= 4) break;
+      if (!r || !r.id || seenRec.has(r.id)) continue;
+      seenRec.add(r.id);
+      rec.push({
+        id: r.id,
+        name: r.name,
+        media_type: r.media_type || "playlist",
+        image: r.image || "",
+        grad: r.grad || this._gradFor(r.name),
+      });
+    }
 
     if (!pl && !this._inHoldWindow() && !this._isActiveState(this._s(spk.entity))) {
       this._startedPlaylist.delete(spk.entity);
+      this._detectedAlbum.delete(spk.entity);
     }
-    const actId = pl ? this._startedPlaylist.get(spk.entity) || "" : "";
+    const actId = pl
+      ? this._startedPlaylist.get(spk.entity) || this._detectedAlbum.get(spk.entity) || ""
+      : "";
     let h = "";
     if (this._tab === "all" && !q) {
       if (rec.length) {
@@ -1184,7 +1313,7 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
                 th = r.image
                   ? "background-image:url('" + this._esc(r.image) + "')"
                   : "background:" + (r.grad || "linear-gradient(135deg,#253042,#141a24)");
-              return `<button type="button" class="rt ${n ? "now" : ""}" data-id="${this._esc(r.id)}" data-nm="${this._esc(r.name)}" data-mt="playlist"><div class="rth" style="${th}"></div><span class="rn">${this._esc(r.name)}</span>${n ? this._eq() : ""}</button>`;
+              return `<button type="button" class="rt ${n ? "now" : ""}" data-id="${this._esc(r.id)}" data-nm="${this._esc(r.name)}" data-mt="${this._esc(r.media_type || "playlist")}"><div class="rth" style="${th}"></div><span class="rn">${this._esc(r.name)}</span>${n ? this._eq() : ""}</button>`;
             })
             .join("") +
           "</div>";
