@@ -23,6 +23,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastVolSpks = [];
     this._lastSpkActiveAt = new Map();
     this._lastGroupMembers = new Map();
+    this._startedPlaylist = new Map();
     this._progTimer = null;
     this._queueOpen = false;
     this._queueLoading = false;
@@ -344,6 +345,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastVolSpks = [];
     this._lastSpkActiveAt.clear();
     this._lastGroupMembers.clear();
+    this._startedPlaylist.clear();
     clearTimeout(this._holdTimer);
   }
 
@@ -478,16 +480,21 @@ class SpotifyShelfCard extends HTMLElement {
   _play(id, name, mediaType) {
     const mtype = mediaType || "playlist";
     const spk = this._sel();
-    this._bumpHold();
+    this._bumpHold(true);
     this._say("Playing " + name + " on " + spk.name + "...");
+    if (mtype === "playlist") {
+      this._startedPlaylist.set(spk.entity, id);
+    } else {
+      this._startedPlaylist.delete(spk.entity);
+    }
     if (mtype === "playlist" && this._liveItems) {
       const idx = this._liveItems.findIndex((x) => x.id === id);
       if (idx > 0) {
         const [item] = this._liveItems.splice(idx, 1);
         this._liveItems.unshift(item);
-        this._renderList();
       }
     }
+    this._renderList();
     this._hass.callService("script", this._config.play_script, {
       media_id: id,
       media_name: name,
@@ -507,9 +514,17 @@ class SpotifyShelfCard extends HTMLElement {
   }
 
   _moveTo(spk) {
+    const prev = this._active();
     this._move = false;
-    this._bumpHold();
+    this._bumpHold(true);
     this._say("Moving music to " + spk.name + "...");
+    if (prev && prev.entity && prev.entity !== spk.entity) {
+      const pid = this._startedPlaylist.get(prev.entity);
+      if (pid) {
+        this._startedPlaylist.set(spk.entity, pid);
+        this._startedPlaylist.delete(prev.entity);
+      }
+    }
     this._hass.callService("music_assistant", "transfer_queue", {
       entity_id: spk.entity,
       auto_play: true,
@@ -1154,7 +1169,10 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
               };
             });
 
-    const actId = pl && rec.length ? rec[0].id : "";
+    if (!pl && !this._inHoldWindow() && !this._isActiveState(this._s(spk.entity))) {
+      this._startedPlaylist.delete(spk.entity);
+    }
+    const actId = pl ? this._startedPlaylist.get(spk.entity) || "" : "";
     let h = "";
     if (this._tab === "all" && !q) {
       if (rec.length) {
