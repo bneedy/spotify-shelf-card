@@ -23,6 +23,7 @@ class SpotifyShelfCard extends HTMLElement {
     this._lastVolSpks = [];
     this._lastSpkActiveAt = new Map();
     this._lastGroupMembers = new Map();
+    this._volExpanded = new Set();
     this._startedPlaylist = new Map();
     this._detectedAlbum = new Map();
     this._lastCheckedMedia = new Map();
@@ -688,11 +689,18 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
 .prog-svg{width:100%;height:18px;display:block;overflow:visible}
 .prog-times{display:flex;justify-content:space-between;font-size:10px;font-weight:600;color:rgba(255,255,255,.6);font-variant-numeric:tabular-nums;margin-top:-1px}
 .vols{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
-.vgroup{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:6px 8px;display:flex;flex-direction:column;gap:2px}
+.vgroup{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:6px 8px;display:flex;flex-direction:column}
 .vrow{display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:6px 10px}
 .vgroup .vrow.vparent{background:rgba(29,185,84,.08);border-color:rgba(29,185,84,.22)}
-.vtree{position:relative;margin-left:16px;padding-left:14px;display:flex;flex-direction:column;gap:5px;padding-top:5px}
-.vtree::before{content:"";position:absolute;left:0;top:0;bottom:17px;width:1.5px;background:rgba(29,185,84,.38);border-radius:2px}
+.vexp{background:none;border:none;color:var(--secondary-text-color,#bbb);cursor:pointer;padding:2px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:transform .2s ease,color .15s ease}
+.vexp:hover{color:#fff}
+.vexp.open{transform:rotate(180deg);color:#1DB954}
+.vname.vtoggle{cursor:pointer}
+.vtree-wrap{display:grid;grid-template-rows:0fr;transition:grid-template-rows .22s ease}
+.vtree-wrap.open{grid-template-rows:1fr}
+.vtree-inner{overflow:hidden}
+.vtree{position:relative;margin-left:16px;padding-left:14px;display:flex;flex-direction:column;gap:5px;padding-top:6px;padding-bottom:2px}
+.vtree::before{content:"";position:absolute;left:0;top:0;bottom:19px;width:1.5px;background:rgba(29,185,84,.38);border-radius:2px}
 .vrow.vchild{position:relative;background:rgba(255,255,255,.035);border-color:rgba(255,255,255,.05);padding:5px 9px}
 .vrow.vchild::before{content:"";position:absolute;left:-14px;top:50%;width:14px;height:1.5px;background:rgba(29,185,84,.38);transform:translateY(-50%)}
 .vrow.vchild .vname{width:82px;font-weight:500;color:rgba(255,255,255,.86)}
@@ -1089,12 +1097,18 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
     return entries;
   }
 
-  _volRowHtml(s, cls) {
+  _volRowHtml(s, cls, toggleEntity) {
     const o = this._o(s.entity),
       a = (o && o.attributes) || {};
     const pct = a.volume_level != null ? Math.round(a.volume_level * 100) : 0,
       mut = !!a.is_volume_muted;
-    return `<div class="vrow${cls ? " " + cls : ""}"><button type="button" class="vmute ${mut ? "m" : ""}" data-m="${this._esc(s.entity)}" data-v="${mut ? 1 : 0}">${mut ? this._svg("mute") : this._svg("vol")}</button><span class="vname">${this._esc(s.name)}</span><input type="range" class="vsl" min="0" max="100" value="${pct}" data-s="${this._esc(s.entity)}" /><span class="vpct" data-p="${this._esc(s.entity)}">${pct}%</span></div>`;
+    const open = toggleEntity ? this._volExpanded.has(toggleEntity) : false;
+    const nameAttr = toggleEntity ? ` data-vexp="${this._esc(toggleEntity)}"` : "";
+    const nameCls = toggleEntity ? "vname vtoggle" : "vname";
+    const chev = toggleEntity
+      ? `<button type="button" class="vexp ${open ? "open" : ""}" data-vexp="${this._esc(toggleEntity)}" aria-label="Toggle group speakers">${this._svg("chev")}</button>`
+      : "";
+    return `<div class="vrow${cls ? " " + cls : ""}"><button type="button" class="vmute ${mut ? "m" : ""}" data-m="${this._esc(s.entity)}" data-v="${mut ? 1 : 0}">${mut ? this._svg("mute") : this._svg("vol")}</button><span class="${nameCls}"${nameAttr}>${this._esc(s.name)}</span><input type="range" class="vsl" min="0" max="100" value="${pct}" data-s="${this._esc(s.entity)}" /><span class="vpct" data-p="${this._esc(s.entity)}">${pct}%</span>${chev}</div>`;
   }
 
   _renderVols() {
@@ -1122,18 +1136,27 @@ ha-card{background:rgba(18,20,26,.62);backdrop-filter:blur(20px);-webkit-backdro
       entries
         .map((e) => {
           if (e.children.length) {
+            const open = this._volExpanded.has(e.parent.entity);
             return (
               '<div class="vgroup">' +
-              this._volRowHtml(e.parent, "vparent") +
-              '<div class="vtree">' +
-              e.children.map((c) => this._volRowHtml(c, "vchild")).join("") +
-              "</div></div>"
+              this._volRowHtml(e.parent, "vparent", e.parent.entity) +
+              `<div class="vtree-wrap ${open ? "open" : ""}"><div class="vtree-inner"><div class="vtree">` +
+              e.children.map((c) => this._volRowHtml(c, "vchild", "")).join("") +
+              "</div></div></div></div>"
             );
           }
-          return this._volRowHtml(e.parent, "");
+          return this._volRowHtml(e.parent, "", "");
         })
         .join("") +
       "</div>";
+    el.querySelectorAll("[data-vexp]").forEach((t) =>
+      t.addEventListener("click", () => {
+        const ent = t.dataset.vexp;
+        if (this._volExpanded.has(ent)) this._volExpanded.delete(ent);
+        else this._volExpanded.add(ent);
+        this._renderVols();
+      })
+    );
     el.querySelectorAll("[data-m]").forEach((btn) =>
       btn.addEventListener("click", () =>
         this._hass.callService("media_player", "volume_mute", {
